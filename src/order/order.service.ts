@@ -6,12 +6,16 @@ import {
 import { CreateOrderDto } from './dto/create-order.dto';
 import { UpdateOrderDto } from './dto/update-order.dto';
 import { PrismaService } from '../prisma/prisma.service';
+import { MiddlewererService } from '../middlewerer/middlewerer.service';
 
 @Injectable()
 export class OrderService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    private middlewererService: MiddlewererService,
+  ) {}
 
-  async createOrder(dto: CreateOrderDto) {
+  async createOrder(dto: CreateOrderDto, userId: number) {
     const { items, status } = dto;
 
     const productIds = items.map((item) => item.productId);
@@ -73,6 +77,7 @@ export class OrderService {
       data: {
         total_pedido: totalPedido,
         status: status || 'Pendente',
+        userId,
         item: {
           create: items.map((item) => ({
             productId: item.productId,
@@ -100,12 +105,47 @@ export class OrderService {
       });
     }
 
+    await this.middlewererService.createLog({
+      method: 'POST',
+      path: '/order',
+      statusCode: 201,
+      duration: '50ms',
+      route: '/order',
+      body: JSON.stringify(order),
+    });
     return order;
   }
 
-  async getAllOrders() {
-    return await this.prisma.order.findMany({
+  async getAllOrders(userId: number) {
+    const result = await this.prisma.order.findMany({
       where: {
+        deletedAt: null,
+        userId,
+      },
+      include: {
+        item: {
+          include: {
+            produto: true,
+          },
+        },
+      },
+    });
+    await this.middlewererService.createLog({
+      method: 'GET',
+      path: '/order/get-All-Orders',
+      statusCode: 200,
+      duration: '50ms',
+      route: '/order/get-All-Orders',
+      body: JSON.stringify(result),
+    });
+    return result;
+  }
+
+  async getOrderById(id: number, userId: number) {
+    const order = await this.prisma.order.findFirst({
+      where: {
+        id,
+        userId,
         deletedAt: null,
       },
       include: {
@@ -116,31 +156,25 @@ export class OrderService {
         },
       },
     });
-  }
 
-  async getOrderById(id: number) {
-    const order = await this.prisma.order.findUnique({
-      where: { id },
-      include: {
-        item: {
-          include: {
-            produto: true,
-          },
-        },
-      },
-    });
-
-    if (!order || order.deletedAt) {
+    if (!order) {
       throw new NotFoundException(`Pedido #${id} não encontrado`);
     }
 
+    await this.middlewererService.createLog({
+      method: 'GET',
+      path: `/order/get-Order-By-Id/${id}`,
+      statusCode: 200,
+      duration: '50ms',
+      route: `/order/get-Order-By-Id/${id}`,
+      body: JSON.stringify(order),
+    });
     return order;
   }
 
-  async updateOrderById(id: number, dto: UpdateOrderDto) {
-    await this.getOrderById(id);
-
-    return this.prisma.order.update({
+  async updateOrderById(id: number, dto: UpdateOrderDto, userId: number) {
+    await this.getOrderById(id, userId);
+    const result = await this.prisma.order.update({
       where: { id },
       data: {
         status: dto.status,
@@ -153,15 +187,33 @@ export class OrderService {
         },
       },
     });
+    await this.middlewererService.createLog({
+      method: 'PATCH',
+      path: `/order/update-Order-By-Id/${id}`,
+      statusCode: 200,
+      duration: '50ms',
+      route: `/order/update-Order-By-Id/${id}`,
+      body: JSON.stringify(result),
+    });
+    return result;
   }
 
-  async softDeletedOrder(id: number) {
-    await this.getOrderById(id);
-    return await this.prisma.order.update({
+  async softDeletedOrder(id: number, userId: number) {
+    await this.getOrderById(id, userId);
+    const result = await this.prisma.order.update({
       where: { id },
       data: {
         deletedAt: new Date(),
       },
     });
+    await this.middlewererService.createLog({
+      method: 'DELETE',
+      path: `/order/soft-Deleted-Order/${id}`,
+      statusCode: 200,
+      duration: '50ms',
+      route: `/order/soft-Deleted-Order/${id}`,
+      body: JSON.stringify(result),
+    });
+    return result;
   }
 }
